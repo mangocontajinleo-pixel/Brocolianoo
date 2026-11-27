@@ -7,8 +7,6 @@
 #include <Geode/modify/CCParticleSystemQuad.hpp>
 #include <Geode/modify/CCParticleBatchNode.hpp>
 
-#include <imgui-cocos.hpp>
-
 using namespace geode::prelude;
 
 static bool activo(char const* clave) {
@@ -25,125 +23,223 @@ static float velocidadRapida() {
     return static_cast<float>(Mod::get()->getSavedValue<double>("velocidad-rapida", 1.5));
 }
 
-// ---------- Menu hecho con ImGui ----------
-static bool abierto = false; // si el menu se esta mostrando
-static int seccion = 0;      // categoria abierta
+// Colores del menu estilo Prism (cambialos aqui)
+static ccColor3B const FONDO = {15, 15, 20};
+static ccColor3B const PANEL = {22, 22, 30};
+static ccColor3B const TARJETA = {33, 33, 45};
+static ccColor3B const MORADO = {72, 62, 160};
 
-static void casilla(char const* texto, char const* clave) {
-    bool valor = activo(clave);
-    if (ImGui::Checkbox(texto, &valor)) {
-        Mod::get()->setSavedValue<bool>(clave, valor);
-    }
+// Rectangulo redondeado de color
+static CCNode* caja(float ancho, float alto, ccColor3B color, NineSlice** salida = nullptr) {
+    auto nodo = CCNode::create();
+    nodo->setContentSize({ancho, alto});
+    nodo->setAnchorPoint({0.5f, 0.5f});
+    auto fondo = NineSlice::create("square02b_001.png");
+    fondo->setContentSize({ancho / 0.2f, alto / 0.2f});
+    fondo->setScale(0.2f);
+    fondo->setColor(color);
+    fondo->setPosition({ancho / 2.f, alto / 2.f});
+    nodo->addChild(fondo);
+    if (salida) *salida = fondo;
+    return nodo;
 }
 
-static void velocidadControl(char const* texto, char const* clave, char const* otra,
-                             char const* guardado, float actual, int minimo, int maximo) {
-    bool valor = activo(clave);
-    if (ImGui::Checkbox(texto, &valor)) {
-        Mod::get()->setSavedValue<bool>(clave, valor);
+static CCLabelBMFont* letra(CCNode* padre, char const* texto, float escala, CCPoint pos) {
+    auto label = CCLabelBMFont::create(texto, "chatFont.fnt");
+    label->setScale(escala);
+    label->setPosition(pos);
+    padre->addChild(label, 2);
+    return label;
+}
+
+// Interruptor tipo celular
+static void pintarSwitch(CCDrawNode* dibujo, bool encendido) {
+    dibujo->clear();
+    ccColor4F pista = encendido
+        ? ccColor4F{0.45f, 0.42f, 0.95f, 1.f}
+        : ccColor4F{0.22f, 0.22f, 0.28f, 1.f};
+    dibujo->drawSegment(ccp(0.f, 0.f), ccp(15.f, 0.f), 8.f, pista);
+    dibujo->drawDot(ccp(encendido ? 15.f : 0.f, 0.f), 6.f, ccColor4F{1.f, 1.f, 1.f, 1.f});
+}
+
+class ModMenu : public Popup {
+protected:
+    Slider* m_sliderLento = nullptr;
+    Slider* m_sliderRapido = nullptr;
+    CCLabelBMFont* m_textoLento = nullptr;
+    CCLabelBMFont* m_textoRapido = nullptr;
+    std::vector<NineSlice*> m_fondos;      // fondos de las categorias
+    std::vector<CCNode*> m_pagina;         // lo que se ve ahora
+    std::vector<char const*> m_claves;     // opcion de cada fila
+    std::vector<CCDrawNode*> m_switches;   // interruptor de cada fila
+
+    bool init() {
+        if (!Popup::init(380.f, 250.f, "square02b_001.png")) return false;
+        m_bgSprite->setColor(FONDO);
+        m_bgSprite->setOpacity(245);
+        m_closeBtn->setVisible(false);
+
+        m_mainLayer->addChildAtPosition(
+            caja(102.f, 200.f, PANEL), Anchor::Center, ccp(-132.f, -17.f));
+        m_mainLayer->addChildAtPosition(
+            caja(252.f, 200.f, PANEL), Anchor::Center, ccp(55.f, -17.f));
+
+        auto titulo = CCLabelBMFont::create("Mod Menu", "chatFont.fnt");
+        titulo->setScale(0.85f);
+        m_mainLayer->addChildAtPosition(titulo, Anchor::Center, ccp(-132.f, 104.f));
+
+        // Salir arriba en medio
+        auto salirNodo = caja(80.f, 22.f, TARJETA);
+        letra(salirNodo, "Salir", 0.7f, ccp(40.f, 12.f));
+        auto salir = CCMenuItemSpriteExtra::create(
+            salirNodo, this, menu_selector(ModMenu::onSalir));
+        m_buttonMenu->addChildAtPosition(salir, Anchor::Center, ccp(0.f, 104.f));
+
+        // Barra lateral
+        pestana("Trucos", 62.f, 0);
+        pestana("Velocidad", 26.f, 1);
+        pestana("Visual", -10.f, 2);
+
+        mostrar(0);
+        return true;
+    }
+
+    void onSalir(CCObject*) {
+        m_closeBtn->activate(); // cierra el menu
+    }
+
+    void pestana(char const* texto, float y, int numero) {
+        NineSlice* fondo = nullptr;
+        auto nodo = caja(92.f, 30.f, PANEL, &fondo);
+        letra(nodo, texto, 0.75f, ccp(46.f, 16.f));
+        m_fondos.push_back(fondo);
+
+        auto boton = CCMenuItemSpriteExtra::create(
+            nodo, this, menu_selector(ModMenu::onPestana));
+        boton->setTag(numero);
+        boton->m_scaleMultiplier = 1.08f;
+        m_buttonMenu->addChildAtPosition(boton, Anchor::Center, ccp(-132.f, y));
+    }
+
+    void onPestana(CCObject* sender) {
+        mostrar(static_cast<CCNode*>(sender)->getTag());
+    }
+
+    // Para agregar hacks: ponlos en una categoria o crea otra
+    void mostrar(int numero) {
+        for (auto nodo : m_pagina) nodo->removeFromParent();
+        m_pagina.clear();
+        m_claves.clear();
+        m_switches.clear();
+
+        // Resalta la categoria abierta
+        for (int i = 0; i < static_cast<int>(m_fondos.size()); i++) {
+            m_fondos[i]->setColor(i == numero ? MORADO : PANEL);
+        }
+
+        if (numero == 0) {
+            fila("Noclip", 62.f, "noclip");
+            fila("Congelar jugador", 26.f, "congelar");
+            fila("Sin pinchos", -10.f, "sin-pinchos");
+        } else if (numero == 1) {
+            m_textoLento = fila("", 62.f, "lento");
+            m_sliderLento = barra((velocidad() - 0.1f) / 0.8f, 32.f,
+                menu_selector(ModMenu::onLenta));
+            m_textoRapido = fila("", -8.f, "rapido");
+            m_sliderRapido = barra((velocidadRapida() - 1.1f) / 1.9f, -38.f,
+                menu_selector(ModMenu::onRapida));
+            actualizarTextos();
+        } else {
+            fila("Ver hitboxes", 62.f, "hitbox");
+            fila("Sin particulas", 26.f, "sin-particulas");
+            fila("Ocultar intentos", -10.f, "ocultar-intentos");
+            fila("Ocultar jugador", -46.f, "ocultar-jugador");
+        }
+    }
+
+    // Tarjeta completa que se toca para activar el hack
+    CCLabelBMFont* fila(char const* texto, float y, char const* clave) {
+        auto nodo = caja(236.f, 30.f, TARJETA);
+        auto label = letra(nodo, texto, 0.75f, ccp(12.f, 16.f));
+        label->setAnchorPoint(ccp(0.f, 0.5f));
+
+        auto dibujo = CCDrawNode::create();
+        dibujo->setPosition(ccp(206.f, 15.f));
+        pintarSwitch(dibujo, activo(clave));
+        nodo->addChild(dibujo, 2);
+
+        auto boton = CCMenuItemSpriteExtra::create(
+            nodo, this, menu_selector(ModMenu::onFila));
+        boton->setTag(static_cast<int>(m_claves.size()));
+        boton->m_scaleMultiplier = 1.03f;
+        m_claves.push_back(clave);
+        m_switches.push_back(dibujo);
+        m_buttonMenu->addChildAtPosition(boton, Anchor::Center, ccp(55.f, y));
+        m_pagina.push_back(boton);
+
+        // Animacion de entrada
+        nodo->setScale(0.85f);
+        nodo->runAction(CCEaseBackOut::create(CCScaleTo::create(0.25f, 1.f)));
+        return label;
+    }
+
+    Slider* barra(float valor, float y, SEL_MenuHandler accion) {
+        auto slider = Slider::create(this, accion, 0.8f);
+        slider->setValue(valor);
+        m_mainLayer->addChildAtPosition(slider, Anchor::Center, ccp(55.f, y));
+        m_pagina.push_back(slider);
+        return slider;
+    }
+
+    void onFila(CCObject* sender) {
+        std::string clave = m_claves[static_cast<CCNode*>(sender)->getTag()];
+        bool nuevo = !activo(clave.c_str());
+        Mod::get()->setSavedValue(clave, nuevo);
+
         // Lenta y rapida no pueden estar activas a la vez
-        if (valor) Mod::get()->setSavedValue<bool>(otra, false);
+        if (nuevo && (clave == "lento" || clave == "rapido")) {
+            Mod::get()->setSavedValue(clave == "lento" ? "rapido" : "lento", false);
+        }
+        for (size_t i = 0; i < m_switches.size(); i++) {
+            pintarSwitch(m_switches[i], activo(m_claves[i]));
+        }
     }
-    int porcentaje = static_cast<int>(actual * 100.f + 0.5f);
-    ImGui::PushID(clave);
-    ImGui::SetNextItemWidth(-1.f);
-    if (ImGui::SliderInt("##barra", &porcentaje, minimo, maximo, "%d%%")) {
-        Mod::get()->setSavedValue<double>(guardado, porcentaje / 100.0);
+
+    void actualizarTextos() {
+        int lenta = static_cast<int>(velocidad() * 100.f + 0.5f);
+        int rapida = static_cast<int>(velocidadRapida() * 100.f + 0.5f);
+        m_textoLento->setString(fmt::format("Camara lenta: {}%", lenta).c_str());
+        m_textoRapido->setString(fmt::format("Camara rapida: {}%", rapida).c_str());
     }
-    ImGui::PopID();
-}
 
-static void dibujarMenu() {
-    if (!abierto) return;
-
-    // Tamanos segun la pantalla del celular
-    ImVec2 pantalla = ImGui::GetIO().DisplaySize;
-    float e = pantalla.y / 330.f;
-    auto& estilo = ImGui::GetStyle();
-    estilo.FontScaleMain = e;
-    estilo.WindowRounding = 8.f * e;
-    estilo.FrameRounding = 5.f * e;
-    estilo.ChildRounding = 5.f * e;
-    estilo.WindowPadding = ImVec2(8.f * e, 8.f * e);
-    estilo.FramePadding = ImVec2(6.f * e, 5.f * e);
-    estilo.ItemSpacing = ImVec2(6.f * e, 7.f * e);
-    estilo.ItemInnerSpacing = ImVec2(6.f * e, 4.f * e);
-    estilo.GrabMinSize = 18.f * e;
-    estilo.ScrollbarSize = 14.f * e;
-
-    // Colores oscuros con acento morado
-    estilo.Colors[ImGuiCol_Text] = ImVec4(1.f, 1.f, 1.f, 1.f);
-    estilo.Colors[ImGuiCol_WindowBg] = ImVec4(0.06f, 0.06f, 0.09f, 0.95f);
-    estilo.Colors[ImGuiCol_ChildBg] = ImVec4(0.09f, 0.09f, 0.13f, 1.f);
-    estilo.Colors[ImGuiCol_Button] = ImVec4(0.14f, 0.14f, 0.19f, 1.f);
-    estilo.Colors[ImGuiCol_ButtonHovered] = ImVec4(0.20f, 0.20f, 0.30f, 1.f);
-    estilo.Colors[ImGuiCol_ButtonActive] = ImVec4(0.30f, 0.27f, 0.65f, 1.f);
-    estilo.Colors[ImGuiCol_FrameBg] = ImVec4(0.16f, 0.16f, 0.23f, 1.f);
-    estilo.Colors[ImGuiCol_FrameBgHovered] = ImVec4(0.20f, 0.20f, 0.30f, 1.f);
-    estilo.Colors[ImGuiCol_FrameBgActive] = ImVec4(0.26f, 0.24f, 0.45f, 1.f);
-    estilo.Colors[ImGuiCol_CheckMark] = ImVec4(0.55f, 0.55f, 1.f, 1.f);
-    estilo.Colors[ImGuiCol_SliderGrab] = ImVec4(0.50f, 0.50f, 0.95f, 1.f);
-    estilo.Colors[ImGuiCol_SliderGrabActive] = ImVec4(0.65f, 0.65f, 1.f, 1.f);
-
-    ImVec2 tam(pantalla.x * 0.7f, pantalla.y * 0.8f);
-    ImGui::SetNextWindowSize(tam, ImGuiCond_Always);
-    ImGui::SetNextWindowPos(ImVec2(pantalla.x * 0.5f, pantalla.y * 0.5f),
-        ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-    ImGui::Begin("##modmenu", nullptr,
-        ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
-        ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
-        ImGuiWindowFlags_NoSavedSettings);
-
-    // Boton Salir arriba en medio
-    float ancho = ImGui::GetWindowSize().x;
-    ImGui::SetCursorPosX(ancho * 0.4f);
-    if (ImGui::Button("Salir", ImVec2(ancho * 0.2f, 0.f))) abierto = false;
-
-    // Barra lateral
-    ImGui::BeginChild("lateral", ImVec2(ancho * 0.28f, 0.f), ImGuiChildFlags_AlwaysUseWindowPadding);
-    char const* nombres[] = {"Trucos", "Velocidad", "Visual"};
-    for (int i = 0; i < 3; i++) {
-        bool elegida = seccion == i;
-        if (elegida) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.24f, 0.22f, 0.58f, 1.f));
-        if (ImGui::Button(nombres[i], ImVec2(-1.f, 36.f * e))) seccion = i;
-        if (elegida) ImGui::PopStyleColor();
+    void onLenta(CCObject*) {
+        float valor = m_sliderLento->getThumb()->getValue();
+        Mod::get()->setSavedValue<double>("velocidad", 0.1 + valor * 0.8);
+        actualizarTextos();
     }
-    ImGui::EndChild();
 
-    ImGui::SameLine();
-
-    // Contenido de la categoria
-    ImGui::BeginChild("contenido", ImVec2(0.f, 0.f), ImGuiChildFlags_AlwaysUseWindowPadding);
-    if (seccion == 0) {
-        casilla("Noclip", "noclip");
-        casilla("Congelar jugador", "congelar");
-        casilla("Sin pinchos", "sin-pinchos");
-    } else if (seccion == 1) {
-        velocidadControl("Camara lenta", "lento", "rapido",
-            "velocidad", velocidad(), 10, 90);
-        velocidadControl("Camara rapida", "rapido", "lento",
-            "velocidad-rapida", velocidadRapida(), 110, 300);
-    } else {
-        casilla("Ver hitboxes", "hitbox");
-        casilla("Sin particulas", "sin-particulas");
-        casilla("Ocultar intentos", "ocultar-intentos");
-        casilla("Ocultar jugador", "ocultar-jugador");
+    void onRapida(CCObject*) {
+        float valor = m_sliderRapido->getThumb()->getValue();
+        Mod::get()->setSavedValue<double>("velocidad-rapida", 1.1 + valor * 1.9);
+        actualizarTextos();
     }
-    ImGui::EndChild();
 
-    ImGui::End();
-}
-
-$on_mod(Loaded) {
-    ImGuiCocos::get().setup([] {}).draw([] {
-        dibujarMenu();
-    });
-}
+public:
+    static ModMenu* create() {
+        auto popup = new ModMenu;
+        if (popup->init()) {
+            popup->autorelease();
+            return popup;
+        }
+        delete popup;
+        return nullptr;
+    }
+};
 
 static CCMenuItemSpriteExtra* crearBoton(CCObject* destino, SEL_MenuHandler accion) {
-    auto sprite = ButtonSprite::create("Mods", "bigFont.fnt", "GJ_button_05.png", 0.8f);
-    sprite->setScale(0.7f);
-    auto boton = CCMenuItemSpriteExtra::create(sprite, destino, accion);
+    auto nodo = caja(46.f, 28.f, MORADO);
+    letra(nodo, "Mods", 0.7f, ccp(23.f, 15.f));
+    auto boton = CCMenuItemSpriteExtra::create(nodo, destino, accion);
     boton->setID("mod-menu"_spr);
     return boton;
 }
@@ -159,7 +255,7 @@ class $modify(MiMenuLayer, MenuLayer) {
     }
 
     void abrir(CCObject*) {
-        abierto = true;
+        ModMenu::create()->show();
     }
 };
 
@@ -180,7 +276,7 @@ class $modify(MiPauseLayer, PauseLayer) {
     }
 
     void abrir(CCObject*) {
-        abierto = true;
+        ModMenu::create()->show();
     }
 };
 
