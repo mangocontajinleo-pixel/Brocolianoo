@@ -14,3 +14,8 @@ endif()
 add_subdirectory($ENV{GEODE_SDK} ${CMAKE_CURRENT_BINARY_DIR}/geode)
 
 setup_geode_mod(${PROJECT_NAME})
+
+# Libreria ImGui ("geode" es la rama principal del repositorio)
+set(IMGUI_VERSION "v1.92.3")
+CPMAddPackage("gh:matcool/gd-imgui-cocos#geode")
+target_link_libraries(${PROJECT_NAME} imgui-cocos)
