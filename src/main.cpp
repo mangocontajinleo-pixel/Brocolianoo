@@ -10,13 +10,30 @@ static bool activo(char const* clave) {
     return Mod::get()->getSavedValue<bool>(clave, false);
 }
 
+// Velocidad de la camara lenta: de 0.1 (10%) a 0.9 (90%)
+static float velocidad() {
+    return static_cast<float>(Mod::get()->getSavedValue<double>("velocidad", 0.5));
+}
+
 class ModMenu : public Popup {
 protected:
+    Slider* m_slider = nullptr;
+    CCLabelBMFont* m_texto = nullptr;
+
     bool init() {
-        if (!Popup::init(260.f, 160.f)) return false;
+        if (!Popup::init(260.f, 210.f)) return false;
         this->setTitle("Mod Menu");
-        agregar("Noclip", 15.f, menu_selector(ModMenu::onNoclip), activo("noclip"));
-        agregar("Camara lenta", -30.f, menu_selector(ModMenu::onLento), activo("lento"));
+        agregar("Noclip", 45.f, menu_selector(ModMenu::onNoclip), activo("noclip"));
+        agregar("Camara lenta", 10.f, menu_selector(ModMenu::onLento), activo("lento"));
+
+        m_texto = CCLabelBMFont::create("", "bigFont.fnt");
+        m_texto->setScale(0.45f);
+        m_mainLayer->addChildAtPosition(m_texto, Anchor::Center, ccp(0.f, -30.f));
+
+        m_slider = Slider::create(this, menu_selector(ModMenu::onVelocidad), 0.8f);
+        m_slider->setValue((velocidad() - 0.1f) / 0.8f);
+        m_mainLayer->addChildAtPosition(m_slider, Anchor::Center, ccp(0.f, -62.f));
+        actualizarTexto();
         return true;
     }
 
@@ -29,6 +46,17 @@ protected:
         label->setScale(0.5f);
         label->setAnchorPoint(ccp(0.f, 0.5f));
         m_mainLayer->addChildAtPosition(label, Anchor::Center, ccp(-55.f, y));
+    }
+
+    void actualizarTexto() {
+        int porcentaje = static_cast<int>(velocidad() * 100.f + 0.5f);
+        m_texto->setString(fmt::format("Velocidad: {}%", porcentaje).c_str());
+    }
+
+    void onVelocidad(CCObject*) {
+        float valor = m_slider->getThumb()->getValue();
+        Mod::get()->setSavedValue<double>("velocidad", 0.1 + valor * 0.8);
+        actualizarTexto();
     }
 
     void onNoclip(CCObject*) {
@@ -77,10 +105,17 @@ class $modify(MiMenuLayer, MenuLayer) {
 class $modify(MiPauseLayer, PauseLayer) {
     void customSetup() {
         PauseLayer::customSetup();
-        if (auto menu = this->getChildByID("right-button-menu")) {
-            menu->addChild(crearBoton(this, menu_selector(MiPauseLayer::abrir)));
-            menu->updateLayout();
-        }
+
+        // Menu propio en la esquina inferior derecha
+        auto tam = CCDirector::get()->getWinSize();
+        auto menu = CCMenu::create();
+        menu->setPosition(ccp(0.f, 0.f));
+
+        auto boton = crearBoton(this, menu_selector(MiPauseLayer::abrir));
+        boton->setPosition(ccp(tam.width - 50.f, 50.f));
+
+        menu->addChild(boton);
+        this->addChild(menu, 100);
     }
 
     void abrir(CCObject*) {
@@ -130,7 +165,7 @@ class $modify(MiPlayLayer, PlayLayer) {
 
 class $modify(CCScheduler) {
     void update(float dt) {
-        if (PlayLayer::get() && activo("lento")) dt *= 0.5f;
+        if (PlayLayer::get() && activo("lento")) dt *= velocidad();
         CCScheduler::update(dt);
     }
 };
