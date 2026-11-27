@@ -30,8 +30,25 @@ static float velocidadRapida() {
 }
 
 // ---------- Menu hecho con ImGui ----------
-static bool abierto = false; // si el menu se esta mostrando
+static bool abierto = false; // si el menu debe estar abierto (objetivo de la animacion)
 static int seccion = 0;      // categoria abierta
+
+// ---------- Animacion de abrir / cerrar ----------
+static float animacion = 0.f;                 // progreso lineal: 0 = cerrado, 1 = abierto
+static constexpr float DURACION_ABRIR = 0.22f;  // segundos
+static constexpr float DURACION_CERRAR = 0.16f; // segundos
+
+// Suavizado: empieza rapido y frena al final
+static float suavizar(float t) {
+    float u = 1.f - t;
+    return 1.f - u * u * u;
+}
+
+// Color con la transparencia de la animacion aplicada (para dibujos propios)
+static ImU32 colorAnim(int r, int g, int b, int a) {
+    float alfa = ImGui::GetStyle().Alpha;
+    return IM_COL32(r, g, b, static_cast<int>(a * alfa));
+}
 
 static void casilla(char const* texto, char const* clave) {
     bool valor = activo(clave);
@@ -86,10 +103,10 @@ static bool barraVelocidad(int& valor, int minimo, int maximo, float e) {
     float x = x0 + largo * (valor - minimo) / static_cast<float>(maximo - minimo);
     float grosor = 4.f * e;
     lienzo->AddRectFilled(ImVec2(x0, y - grosor), ImVec2(x0 + largo, y + grosor),
-        IM_COL32(45, 45, 65, 255), grosor);
+        colorAnim(45, 45, 65, 255), grosor);
     lienzo->AddRectFilled(ImVec2(x0, y - grosor), ImVec2(x, y + grosor),
-        IM_COL32(115, 105, 240, 255), grosor);
-    lienzo->AddCircleFilled(ImVec2(x, y), 9.f * e, IM_COL32(255, 255, 255, 255));
+        colorAnim(115, 105, 240, 255), grosor);
+    lienzo->AddCircleFilled(ImVec2(x, y), 9.f * e, colorAnim(255, 255, 255, 255));
 
     return valor != antes;
 }
@@ -111,8 +128,42 @@ static void velocidadControl(char const* texto, char const* clave, char const* o
     ImGui::PopID();
 }
 
+// Contador de FPS: se dibuja arriba a la izquierda, incluso con el menu cerrado
+static void dibujarContador() {
+    if (!activo("mostrar-fps")) return;
+    ImVec2 pantalla = ImGui::GetIO().DisplaySize;
+    float e = pantalla.y / 330.f;
+    char texto[32];
+    std::snprintf(texto, sizeof(texto), "FPS: %d", static_cast<int>(ImGui::GetIO().Framerate + 0.5f));
+    float tamano = 14.f * e;
+    ImVec2 pos(8.f * e, 6.f * e);
+    auto lienzo = ImGui::GetForegroundDrawList();
+    // Sombra para que se lea sobre cualquier fondo
+    lienzo->AddText(ImGui::GetFont(), tamano, ImVec2(pos.x + 1.f * e, pos.y + 1.f * e),
+        IM_COL32(0, 0, 0, 200), texto);
+    lienzo->AddText(ImGui::GetFont(), tamano, pos, IM_COL32(255, 255, 255, 255), texto);
+}
+
 static void dibujarMenu() {
-    if (!abierto) return;
+    // Avanzar la animacion hacia abierto / cerrado
+    float dt = ImGui::GetIO().DeltaTime;
+    if (dt > 0.1f) dt = 0.1f; // evita saltos si hay un tiron
+    if (abierto) {
+        animacion += dt / DURACION_ABRIR;
+        if (animacion > 1.f) animacion = 1.f;
+    } else {
+        animacion -= dt / DURACION_CERRAR;
+        if (animacion < 0.f) animacion = 0.f;
+    }
+
+    // Totalmente cerrado: no dibujar nada
+    if (!abierto && animacion <= 0.f) {
+        arrastrando = 0;
+        dedoAbajo = false;
+        return;
+    }
+
+    float suave = suavizar(animacion);
 
     // Tamanos segun la pantalla del celular
     ImVec2 pantalla = ImGui::GetIO().DisplaySize;
@@ -144,7 +195,11 @@ static void dibujarMenu() {
     estilo.Colors[ImGuiCol_SliderGrab] = ImVec4(0.50f, 0.50f, 0.95f, 1.f);
     estilo.Colors[ImGuiCol_SliderGrabActive] = ImVec4(0.65f, 0.65f, 1.f, 1.f);
 
-    ImVec2 tam(pantalla.x * 0.7f, pantalla.y * 0.8f);
+    // Animacion: aparece con fundido y crece desde el 85% hasta el 100%
+    float escala = 0.85f + 0.15f * suave;
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, suave);
+
+    ImVec2 tam(pantalla.x * 0.7f * escala, pantalla.y * 0.8f * escala);
     ImGui::SetNextWindowSize(tam, ImGuiCond_Always);
     ImGui::SetNextWindowPos(ImVec2(pantalla.x * 0.5f, pantalla.y * 0.5f),
         ImGuiCond_Always, ImVec2(0.5f, 0.5f));
@@ -156,7 +211,10 @@ static void dibujarMenu() {
     // Boton Salir arriba en medio
     float ancho = ImGui::GetWindowSize().x;
     ImGui::SetCursorPosX(ancho * 0.4f);
-    if (ImGui::Button("Salir", ImVec2(ancho * 0.2f, 0.f))) abierto = false;
+    if (ImGui::Button("Salir", ImVec2(ancho * 0.2f, 0.f))) {
+        abierto = false; // la animacion de cierre se encarga del resto
+        arrastrando = 0;
+    }
 
     // Barra lateral
     ImGui::BeginChild("lateral", ImVec2(ancho * 0.28f, 0.f), ImGuiChildFlags_AlwaysUseWindowPadding);
@@ -190,10 +248,12 @@ static void dibujarMenu() {
     } else {
         casilla("Desbloquear iconos", "iconos");
         casilla("Copiar niveles", "copiar");
+        casilla("Mostrar FPS", "mostrar-fps");
     }
     ImGui::EndChild();
 
     ImGui::End();
+    ImGui::PopStyleVar();
     dedoNuevo = false;
 }
 
@@ -207,6 +267,7 @@ $on_mod(Loaded) {
             io.FontDefault = io.Fonts->AddFontFromFileTTF(ruta, 36.f);
         }
     }).draw([] {
+        dibujarContador();
         dibujarMenu();
     });
 }
