@@ -148,9 +148,16 @@ static void actualizarContador(float dt) {
         etiquetaFps->setOpacity(210);
         etiquetaFps->setPosition(ccp(6.f, tam.height - 4.f));
         etiquetaFps->setZOrder(10000);
-        SceneManager::get()->keepAcrossScenes(etiquetaFps);
+        etiquetaFps->retain(); // se conserva aunque cambie la escena
     }
     etiquetaFps->setVisible(true);
+
+    // Mover la etiqueta a la escena actual cuando cambia (menu, nivel, etc.)
+    auto escena = CCDirector::get()->getRunningScene();
+    if (escena && etiquetaFps->getParent() != escena) {
+        etiquetaFps->removeFromParentAndCleanup(false);
+        escena->addChild(etiquetaFps, 10000);
+    }
 
     // Se actualiza 4 veces por segundo para que el numero no parpadee
     fpsTiempo += dt;
