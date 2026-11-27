@@ -9,6 +9,8 @@
 
 #include <imgui-cocos.hpp>
 #include <Geode/modify/CCTouchDispatcher.hpp>
+#include <Geode/modify/GameManager.hpp>
+#include <Geode/modify/LevelInfoLayer.hpp>
 #include <cstdio>
 
 using namespace geode::prelude;
@@ -158,8 +160,8 @@ static void dibujarMenu() {
 
     // Barra lateral
     ImGui::BeginChild("lateral", ImVec2(ancho * 0.28f, 0.f), ImGuiChildFlags_AlwaysUseWindowPadding);
-    char const* nombres[] = {"Trucos", "Velocidad", "Visual"};
-    for (int i = 0; i < 3; i++) {
+    char const* nombres[] = {"Trucos", "Velocidad", "Visual", "Utilidad"};
+    for (int i = 0; i < 4; i++) {
         bool elegida = seccion == i;
         if (elegida) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.24f, 0.22f, 0.58f, 1.f));
         if (ImGui::Button(nombres[i], ImVec2(-1.f, 36.f * e))) seccion = i;
@@ -180,11 +182,14 @@ static void dibujarMenu() {
             "velocidad", velocidad(), 10, 90, e);
         velocidadControl("Camara rapida", "rapido", "lento",
             "velocidad-rapida", velocidadRapida(), 110, 300, e);
-    } else {
+    } else if (seccion == 2) {
         casilla("Ver hitboxes", "hitbox");
         casilla("Sin particulas", "sin-particulas");
         casilla("Ocultar intentos", "ocultar-intentos");
         casilla("Ocultar jugador", "ocultar-jugador");
+    } else {
+        casilla("Desbloquear iconos", "iconos");
+        casilla("Copiar niveles", "copiar");
     }
     ImGui::EndChild();
 
@@ -405,5 +410,26 @@ class $modify(CCTouchDispatcher) {
         // 0 = empieza el toque, 1 = se mueve, 2 y 3 = termina
         if (tipo == 0) io.AddMouseButtonEvent(0, true);
         else if (tipo >= 2) io.AddMouseButtonEvent(0, false);
+    }
+};
+
+// Iconos y colores desbloqueados (no cambia tu partida guardada de logros)
+class $modify(GameManager) {
+    bool isIconUnlocked(int id, IconType tipo) {
+        if (activo("iconos")) return true;
+        return GameManager::isIconUnlocked(id, tipo);
+    }
+
+    bool isColorUnlocked(int id, UnlockType tipo) {
+        if (activo("iconos")) return true;
+        return GameManager::isColorUnlocked(id, tipo);
+    }
+};
+
+// Copiar niveles: contrasena 1 significa "copia libre"
+class $modify(LevelInfoLayer) {
+    bool init(GJGameLevel* nivel, bool reto) {
+        if (nivel && activo("copiar")) nivel->m_password = 1;
+        return LevelInfoLayer::init(nivel, reto);
     }
 };
