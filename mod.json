@@ -1,0 +1,14 @@
+{
+    "geode": "6.0.0",
+    "gd": {
+        "android": "2.2091"
+    },
+    "id": "yo.boton-menu",
+    "name": "Boton del Menu",
+    "version": "v1.0.0",
+    "developer": "yo",
+    "description": "Agrega un boton al menu principal que muestra un mensaje.",
+    "dependencies": {
+        "geode.node-ids": ">=v1.24.0-beta.1"
+    }
+}
