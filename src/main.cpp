@@ -62,6 +62,7 @@ static void velocidadControl(char const* texto, char const* clave, char const* o
     ImGui::SameLine();
     ImGui::SetNextItemWidth(ancho - lado * 2.f - ImGui::GetStyle().ItemSpacing.x * 2.f);
     if (ImGui::SliderInt("##barra", &porcentaje, minimo, maximo, "%d%%")) cambio = true;
+
     ImGui::SameLine();
     if (ImGui::Button("+", ImVec2(lado, lado))) { porcentaje += 5; cambio = true; }
 
@@ -351,11 +352,22 @@ class $modify(CCTouchDispatcher) {
     }
 
     void touches(CCSet* toques, CCEvent* evento, unsigned int tipo) {
-        auto toque = toques ? static_cast<CCTouch*>(toques->anyObject()) : nullptr;
-        if (!abierto || !toque) {
+        static int dedoMenu = -1; // id del dedo que esta usando el menu
+        if (!abierto || !toques) {
+            dedoMenu = -1;
             CCTouchDispatcher::touches(toques, evento, tipo);
             return;
         }
+        // Buscar el dedo del menu (anyObject podia devolver otro dedo en los movimientos)
+        CCTouch* toque = nullptr;
+        for (auto it = toques->begin(); it != toques->end(); ++it) {
+            auto t = static_cast<CCTouch*>(*it);
+            if (!t) continue;
+            if (tipo == 0) { toque = t; dedoMenu = t->getID(); break; }
+            if (t->getID() == dedoMenu) { toque = t; break; }
+        }
+        if (!toque) return; // otro dedo: ignorar mientras el menu esta abierto
+        if (tipo >= 2) dedoMenu = -1;
         auto& io = ImGui::GetIO();
         auto juego = CCDirector::get()->getWinSize();
         auto punto = toque->getLocation();
