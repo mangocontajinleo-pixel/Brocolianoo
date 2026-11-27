@@ -11,6 +11,7 @@
 #include <Geode/modify/CCTouchDispatcher.hpp>
 #include <Geode/modify/GameManager.hpp>
 #include <Geode/modify/LevelInfoLayer.hpp>
+#include <Geode/ui/Notification.hpp>
 #include <cstdio>
 
 using namespace geode::prelude;
@@ -27,6 +28,44 @@ static float velocidad() {
 // Velocidad de la camara rapida: de 1.1 (110%) a 3.0 (300%)
 static float velocidadRapida() {
     return static_cast<float>(Mod::get()->getSavedValue<double>("velocidad-rapida", 1.5));
+}
+
+// ---------- Idioma ----------
+static bool enIngles() {
+    return activo("ingles");
+}
+
+// Devuelve el texto segun el idioma elegido
+static char const* tr(char const* es, char const* en) {
+    return enIngles() ? en : es;
+}
+
+// ---------- Colores del menu ----------
+struct Tema {
+    char const* es;
+    char const* en;
+    float r, g, b;
+};
+
+static constexpr Tema TEMAS[] = {
+    {"Morado", "Purple", 0.45f, 0.41f, 0.94f},
+    {"Azul", "Blue", 0.20f, 0.55f, 0.95f},
+    {"Rojo", "Red", 0.90f, 0.25f, 0.30f},
+    {"Verde", "Green", 0.20f, 0.75f, 0.40f},
+    {"Naranja", "Orange", 0.95f, 0.55f, 0.15f},
+    {"Rosa", "Pink", 0.93f, 0.35f, 0.70f},
+};
+static constexpr int TOTAL_TEMAS = 6;
+
+static int temaActual() {
+    int i = static_cast<int>(Mod::get()->getSavedValue<int64_t>("color", 0));
+    return (i < 0 || i >= TOTAL_TEMAS) ? 0 : i;
+}
+
+// Color principal; "brillo" menor que 1 lo oscurece
+static ImVec4 acento(float brillo = 1.f) {
+    auto const& t = TEMAS[temaActual()];
+    return ImVec4(t.r * brillo, t.g * brillo, t.b * brillo, 1.f);
 }
 
 // ---------- Menu hecho con ImGui ----------
@@ -102,10 +141,12 @@ static bool barraVelocidad(int& valor, int minimo, int maximo, float e) {
     float x0 = p.x + margen;
     float x = x0 + largo * (valor - minimo) / static_cast<float>(maximo - minimo);
     float grosor = 4.f * e;
+    ImVec4 c = acento();
     lienzo->AddRectFilled(ImVec2(x0, y - grosor), ImVec2(x0 + largo, y + grosor),
         colorAnim(45, 45, 65, 255), grosor);
     lienzo->AddRectFilled(ImVec2(x0, y - grosor), ImVec2(x, y + grosor),
-        colorAnim(115, 105, 240, 255), grosor);
+        colorAnim(static_cast<int>(c.x * 255), static_cast<int>(c.y * 255),
+            static_cast<int>(c.z * 255), 255), grosor);
     lienzo->AddCircleFilled(ImVec2(x, y), 9.f * e, colorAnim(255, 255, 255, 255));
 
     return valor != antes;
@@ -121,11 +162,63 @@ static void velocidadControl(char const* texto, char const* clave, char const* o
     }
     int porcentaje = static_cast<int>(actual * 100.f + 0.5f);
     ImGui::PushID(clave);
-    ImGui::Text("Velocidad: %d%%", porcentaje);
+    ImGui::Text(tr("Velocidad: %d%%", "Speed: %d%%"), porcentaje);
     if (barraVelocidad(porcentaje, minimo, maximo, e)) {
         Mod::get()->setSavedValue<double>(guardado, porcentaje / 100.0);
     }
     ImGui::PopID();
+}
+
+// ---------- Pestana de configuracion ----------
+static void dibujarConfig(float e) {
+    float espacio = ImGui::GetStyle().ItemSpacing.x;
+    float mitad = (ImGui::GetContentRegionAvail().x - espacio) / 2.f;
+    float tercio = (ImGui::GetContentRegionAvail().x - espacio * 2.f) / 3.f;
+
+    ImGui::Text("%s", tr("Idioma", "Language"));
+    bool ingles = enIngles();
+    for (int i = 0; i < 2; i++) {
+        bool elegido = ingles == (i == 1);
+        if (i > 0) ImGui::SameLine();
+        if (elegido) ImGui::PushStyleColor(ImGuiCol_Button, acento(0.6f));
+        if (ImGui::Button(i == 0 ? "Español" : "English", ImVec2(mitad, 30.f * e))) {
+            Mod::get()->setSavedValue<bool>("ingles", i == 1);
+        }
+        if (elegido) ImGui::PopStyleColor();
+    }
+
+    ImGui::Text("%s", tr("Color del menu", "Menu color"));
+    int actual = temaActual();
+    for (int i = 0; i < TOTAL_TEMAS; i++) {
+        auto const& t = TEMAS[i];
+        if (i % 3 != 0) ImGui::SameLine();
+        ImGui::PushID(i);
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(t.r * 0.65f, t.g * 0.65f, t.b * 0.65f, 1.f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(t.r * 0.8f, t.g * 0.8f, t.b * 0.8f, 1.f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(t.r, t.g, t.b, 1.f));
+        if (ImGui::Button(tr(t.es, t.en), ImVec2(tercio, 30.f * e))) {
+            Mod::get()->setSavedValue<int64_t>("color", i);
+        }
+        ImGui::PopStyleColor(3);
+        // Borde blanco en el color elegido
+        if (i == actual) {
+            ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
+                colorAnim(255, 255, 255, 255), 5.f * e, 0, 2.f * e);
+        }
+        ImGui::PopID();
+    }
+
+    bool animar = Mod::get()->getSavedValue<bool>("animaciones", true);
+    if (ImGui::Checkbox(tr("Animaciones", "Animations"), &animar)) {
+        Mod::get()->setSavedValue<bool>("animaciones", animar);
+    }
+
+    // Solo restablece la configuracion, no apaga tus hacks
+    if (ImGui::Button(tr("Restablecer", "Reset"), ImVec2(-1.f, 30.f * e))) {
+        Mod::get()->setSavedValue<bool>("ingles", false);
+        Mod::get()->setSavedValue<int64_t>("color", 0);
+        Mod::get()->setSavedValue<bool>("animaciones", true);
+    }
 }
 
 // ---------- Contador de FPS con la fuente de Geometry Dash ----------
@@ -176,7 +269,9 @@ static void dibujarMenu() {
     // Avanzar la animacion hacia abierto / cerrado
     float dt = ImGui::GetIO().DeltaTime;
     if (dt > 0.1f) dt = 0.1f; // evita saltos si hay un tiron
-    if (abierto) {
+    if (!Mod::get()->getSavedValue<bool>("animaciones", true)) {
+        animacion = abierto ? 1.f : 0.f; // sin animacion: cambio instantaneo
+    } else if (abierto) {
         animacion += dt / DURACION_ABRIR;
         if (animacion > 1.f) animacion = 1.f;
     } else {
@@ -209,19 +304,19 @@ static void dibujarMenu() {
     estilo.GrabMinSize = 18.f * e;
     estilo.ScrollbarSize = 14.f * e;
 
-    // Colores oscuros con acento morado
+    // Colores oscuros con el acento elegido
     estilo.Colors[ImGuiCol_Text] = ImVec4(1.f, 1.f, 1.f, 1.f);
     estilo.Colors[ImGuiCol_WindowBg] = ImVec4(0.06f, 0.06f, 0.09f, 0.95f);
     estilo.Colors[ImGuiCol_ChildBg] = ImVec4(0.09f, 0.09f, 0.13f, 1.f);
     estilo.Colors[ImGuiCol_Button] = ImVec4(0.14f, 0.14f, 0.19f, 1.f);
-    estilo.Colors[ImGuiCol_ButtonHovered] = ImVec4(0.20f, 0.20f, 0.30f, 1.f);
-    estilo.Colors[ImGuiCol_ButtonActive] = ImVec4(0.30f, 0.27f, 0.65f, 1.f);
+    estilo.Colors[ImGuiCol_ButtonHovered] = acento(0.35f);
+    estilo.Colors[ImGuiCol_ButtonActive] = acento(0.7f);
     estilo.Colors[ImGuiCol_FrameBg] = ImVec4(0.16f, 0.16f, 0.23f, 1.f);
-    estilo.Colors[ImGuiCol_FrameBgHovered] = ImVec4(0.20f, 0.20f, 0.30f, 1.f);
-    estilo.Colors[ImGuiCol_FrameBgActive] = ImVec4(0.26f, 0.24f, 0.45f, 1.f);
-    estilo.Colors[ImGuiCol_CheckMark] = ImVec4(0.55f, 0.55f, 1.f, 1.f);
-    estilo.Colors[ImGuiCol_SliderGrab] = ImVec4(0.50f, 0.50f, 0.95f, 1.f);
-    estilo.Colors[ImGuiCol_SliderGrabActive] = ImVec4(0.65f, 0.65f, 1.f, 1.f);
+    estilo.Colors[ImGuiCol_FrameBgHovered] = acento(0.35f);
+    estilo.Colors[ImGuiCol_FrameBgActive] = acento(0.5f);
+    estilo.Colors[ImGuiCol_CheckMark] = acento();
+    estilo.Colors[ImGuiCol_SliderGrab] = acento();
+    estilo.Colors[ImGuiCol_SliderGrabActive] = acento();
 
     // Animacion: aparece con fundido y crece desde el 85% hasta el 100%
     float escala = 0.85f + 0.15f * suave;
@@ -239,18 +334,23 @@ static void dibujarMenu() {
     // Boton Salir arriba en medio
     float ancho = ImGui::GetWindowSize().x;
     ImGui::SetCursorPosX(ancho * 0.4f);
-    if (ImGui::Button("Salir", ImVec2(ancho * 0.2f, 0.f))) {
+    if (ImGui::Button(tr("Salir", "Close"), ImVec2(ancho * 0.2f, 0.f))) {
         abierto = false; // la animacion de cierre se encarga del resto
         arrastrando = 0;
     }
 
     // Barra lateral
     ImGui::BeginChild("lateral", ImVec2(ancho * 0.28f, 0.f), ImGuiChildFlags_AlwaysUseWindowPadding);
-    char const* nombres[] = {"Trucos", "Velocidad", "Visual", "Utilidad"};
-    for (int i = 0; i < 4; i++) {
+    char const* nombres[] = {
+        tr("Trucos", "Cheats"), tr("Velocidad", "Speed"), "Visual",
+        tr("Utilidad", "Utility"), tr("Config", "Settings")
+    };
+    for (int i = 0; i < 5; i++) {
         bool elegida = seccion == i;
-        if (elegida) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.24f, 0.22f, 0.58f, 1.f));
-        if (ImGui::Button(nombres[i], ImVec2(-1.f, 36.f * e))) seccion = i;
+        if (elegida) ImGui::PushStyleColor(ImGuiCol_Button, acento(0.6f));
+        ImGui::PushID(i); // el boton no cambia de identidad al cambiar idioma
+        if (ImGui::Button(nombres[i], ImVec2(-1.f, 31.f * e))) seccion = i;
+        ImGui::PopID();
         if (elegida) ImGui::PopStyleColor();
     }
     ImGui::EndChild();
@@ -261,22 +361,24 @@ static void dibujarMenu() {
     ImGui::BeginChild("contenido", ImVec2(0.f, 0.f), ImGuiChildFlags_AlwaysUseWindowPadding);
     if (seccion == 0) {
         casilla("Noclip", "noclip");
-        casilla("Congelar jugador", "congelar");
-        casilla("Sin pinchos", "sin-pinchos");
+        casilla(tr("Congelar jugador", "Freeze player"), "congelar");
+        casilla(tr("Sin pinchos", "No spikes"), "sin-pinchos");
     } else if (seccion == 1) {
-        velocidadControl("Camara lenta", "lento", "rapido",
+        velocidadControl(tr("Camara lenta", "Slow motion"), "lento", "rapido",
             "velocidad", velocidad(), 10, 90, e);
-        velocidadControl("Camara rapida", "rapido", "lento",
+        velocidadControl(tr("Camara rapida", "Fast motion"), "rapido", "lento",
             "velocidad-rapida", velocidadRapida(), 110, 300, e);
     } else if (seccion == 2) {
-        casilla("Ver hitboxes", "hitbox");
-        casilla("Sin particulas", "sin-particulas");
-        casilla("Ocultar intentos", "ocultar-intentos");
-        casilla("Ocultar jugador", "ocultar-jugador");
+        casilla(tr("Ver hitboxes", "Show hitboxes"), "hitbox");
+        casilla(tr("Sin particulas", "No particles"), "sin-particulas");
+        casilla(tr("Ocultar intentos", "Hide attempts"), "ocultar-intentos");
+        casilla(tr("Ocultar jugador", "Hide player"), "ocultar-jugador");
+    } else if (seccion == 3) {
+        casilla(tr("Desbloquear iconos", "Unlock icons"), "iconos");
+        casilla(tr("Copiar niveles", "Copy levels"), "copiar");
+        casilla(tr("Mostrar FPS", "Show FPS"), "mostrar-fps");
     } else {
-        casilla("Desbloquear iconos", "iconos");
-        casilla("Copiar niveles", "copiar");
-        casilla("Mostrar FPS", "mostrar-fps");
+        dibujarConfig(e);
     }
     ImGui::EndChild();
 
@@ -433,7 +535,8 @@ class $modify(MiPlayLayer, PlayLayer) {
             PlayLayer::levelComplete();
             return;
         }
-        Notification::create("Usaste trucos: nivel reiniciado", NotificationIcon::Warning)->show();
+        Notification::create(tr("Usaste trucos: nivel reiniciado", "Cheats used: level restarted"),
+            NotificationIcon::Warning)->show();
         queueInMainThread([capa = Ref<PlayLayer>(this)] {
             if (capa->getParent()) capa->resetLevelFromStart();
         });
