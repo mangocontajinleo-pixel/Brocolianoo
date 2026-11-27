@@ -128,20 +128,41 @@ static void velocidadControl(char const* texto, char const* clave, char const* o
     ImGui::PopID();
 }
 
-// Contador de FPS: se dibuja arriba a la izquierda, incluso con el menu cerrado
-static void dibujarContador() {
-    if (!activo("mostrar-fps")) return;
-    ImVec2 pantalla = ImGui::GetIO().DisplaySize;
-    float e = pantalla.y / 330.f;
-    char texto[32];
-    std::snprintf(texto, sizeof(texto), "FPS: %d", static_cast<int>(ImGui::GetIO().Framerate + 0.5f));
-    float tamano = 14.f * e;
-    ImVec2 pos(8.f * e, 6.f * e);
-    auto lienzo = ImGui::GetForegroundDrawList();
-    // Sombra para que se lea sobre cualquier fondo
-    lienzo->AddText(ImGui::GetFont(), tamano, ImVec2(pos.x + 1.f * e, pos.y + 1.f * e),
-        IM_COL32(0, 0, 0, 200), texto);
-    lienzo->AddText(ImGui::GetFont(), tamano, pos, IM_COL32(255, 255, 255, 255), texto);
+// ---------- Contador de FPS con la fuente de Geometry Dash ----------
+static CCLabelBMFont* etiquetaFps = nullptr; // vive en todas las escenas
+static float fpsTiempo = 0.f;
+static int fpsFrames = 0;
+
+static void actualizarContador(float dt) {
+    if (!activo("mostrar-fps")) {
+        if (etiquetaFps) etiquetaFps->setVisible(false);
+        fpsTiempo = 0.f;
+        fpsFrames = 0;
+        return;
+    }
+    if (!etiquetaFps) {
+        auto tam = CCDirector::get()->getWinSize();
+        etiquetaFps = CCLabelBMFont::create("FPS: 0", "bigFont.fnt");
+        etiquetaFps->setAnchorPoint(ccp(0.f, 1.f));
+        etiquetaFps->setScale(0.4f);
+        etiquetaFps->setOpacity(210);
+        etiquetaFps->setPosition(ccp(6.f, tam.height - 4.f));
+        etiquetaFps->setZOrder(10000);
+        SceneManager::get()->keepAcrossScenes(etiquetaFps);
+    }
+    etiquetaFps->setVisible(true);
+
+    // Se actualiza 4 veces por segundo para que el numero no parpadee
+    fpsTiempo += dt;
+    fpsFrames++;
+    if (fpsTiempo >= 0.25f) {
+        char texto[32];
+        std::snprintf(texto, sizeof(texto), "FPS: %d",
+            static_cast<int>(fpsFrames / fpsTiempo + 0.5f));
+        etiquetaFps->setString(texto);
+        fpsTiempo = 0.f;
+        fpsFrames = 0;
+    }
 }
 
 static void dibujarMenu() {
@@ -267,7 +288,6 @@ $on_mod(Loaded) {
             io.FontDefault = io.Fonts->AddFontFromFileTTF(ruta, 36.f);
         }
     }).draw([] {
-        dibujarContador();
         dibujarMenu();
     });
 }
@@ -415,6 +435,7 @@ class $modify(MiPlayLayer, PlayLayer) {
 
 class $modify(CCScheduler) {
     void update(float dt) {
+        actualizarContador(dt); // con el tiempo real, antes de la camara lenta/rapida
         if (PlayLayer::get()) {
             if (activo("lento")) dt *= velocidad();
             else if (activo("rapido")) dt *= velocidadRapida();
