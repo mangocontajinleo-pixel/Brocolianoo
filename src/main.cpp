@@ -10,8 +10,6 @@
 #include <imgui-cocos.hpp>
 #include <Geode/modify/CCTouchDispatcher.hpp>
 #include <cstdio>
-#include <cfloat>
-#include <algorithm>
 
 using namespace geode::prelude;
 
@@ -40,8 +38,62 @@ static void casilla(char const* texto, char const* clave) {
     }
 }
 
+// Posicion del dedo, guardada directamente desde los toques
+static ImVec2 dedo;
+static bool dedoAbajo = false;
+static bool dedoNuevo = false;
+static ImGuiID arrastrando = 0;
+
+// Barra propia: toca o desliza, y usa - / + para ajustar de 5 en 5
+static bool barraVelocidad(int& valor, int minimo, int maximo, float e) {
+    int antes = valor;
+    float alto = 30.f * e;
+
+    if (ImGui::Button("-", ImVec2(alto, alto))) valor -= 5;
+    ImGui::SameLine();
+
+    float ancho = ImGui::GetContentRegionAvail().x - alto - ImGui::GetStyle().ItemSpacing.x;
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    ImGuiID id = ImGui::GetID("barra");
+    ImGui::Dummy(ImVec2(ancho, alto));
+
+    float margen = 10.f * e;
+    float largo = ancho - margen * 2.f;
+
+    if (dedoNuevo && dedo.x >= p.x && dedo.x <= p.x + ancho &&
+        dedo.y >= p.y && dedo.y <= p.y + alto) {
+        arrastrando = id;
+    }
+    if (arrastrando == id) {
+        float t = (dedo.x - p.x - margen) / largo;
+        t = t < 0.f ? 0.f : (t > 1.f ? 1.f : t);
+        valor = minimo + static_cast<int>(t * (maximo - minimo) / 5.f + 0.5f) * 5;
+        if (!dedoAbajo) arrastrando = 0;
+    }
+
+    ImGui::SameLine();
+    if (ImGui::Button("+", ImVec2(alto, alto))) valor += 5;
+
+    if (valor < minimo) valor = minimo;
+    if (valor > maximo) valor = maximo;
+
+    // Dibujo de la barra
+    auto lienzo = ImGui::GetWindowDrawList();
+    float y = p.y + alto * 0.5f;
+    float x0 = p.x + margen;
+    float x = x0 + largo * (valor - minimo) / static_cast<float>(maximo - minimo);
+    float grosor = 4.f * e;
+    lienzo->AddRectFilled(ImVec2(x0, y - grosor), ImVec2(x0 + largo, y + grosor),
+        IM_COL32(45, 45, 65, 255), grosor);
+    lienzo->AddRectFilled(ImVec2(x0, y - grosor), ImVec2(x, y + grosor),
+        IM_COL32(115, 105, 240, 255), grosor);
+    lienzo->AddCircleFilled(ImVec2(x, y), 9.f * e, IM_COL32(255, 255, 255, 255));
+
+    return valor != antes;
+}
+
 static void velocidadControl(char const* texto, char const* clave, char const* otra,
-                             char const* guardado, float actual, int minimo, int maximo) {
+                             char const* guardado, float actual, int minimo, int maximo, float e) {
     bool valor = activo(clave);
     if (ImGui::Checkbox(texto, &valor)) {
         Mod::get()->setSavedValue<bool>(clave, valor);
@@ -49,30 +101,12 @@ static void velocidadControl(char const* texto, char const* clave, char const* o
         if (valor) Mod::get()->setSavedValue<bool>(otra, false);
     }
     int porcentaje = static_cast<int>(actual * 100.f + 0.5f);
-    float e = ImGui::GetIO().DisplaySize.y / 330.f;
-    bool cambio = false;
-
     ImGui::PushID(clave);
-    // Slider y botones mas altos para el dedo
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.f * e, 12.f * e));
-    float lado = ImGui::GetFrameHeight();
-    float ancho = ImGui::GetContentRegionAvail().x;
-
-    if (ImGui::Button("-", ImVec2(lado, lado))) { porcentaje -= 5; cambio = true; }
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(ancho - lado * 2.f - ImGui::GetStyle().ItemSpacing.x * 2.f);
-    if (ImGui::SliderInt("##barra", &porcentaje, minimo, maximo, "%d%%")) cambio = true;
-
-    ImGui::SameLine();
-    if (ImGui::Button("+", ImVec2(lado, lado))) { porcentaje += 5; cambio = true; }
-
-    ImGui::PopStyleVar();
-    ImGui::PopID();
-
-    if (cambio) {
-        porcentaje = std::clamp(porcentaje, minimo, maximo);
+    ImGui::Text("Velocidad: %d%%", porcentaje);
+    if (barraVelocidad(porcentaje, minimo, maximo, e)) {
         Mod::get()->setSavedValue<double>(guardado, porcentaje / 100.0);
     }
+    ImGui::PopID();
 }
 
 static void dibujarMenu() {
@@ -143,9 +177,9 @@ static void dibujarMenu() {
         casilla("Sin pinchos", "sin-pinchos");
     } else if (seccion == 1) {
         velocidadControl("Camara lenta", "lento", "rapido",
-            "velocidad", velocidad(), 10, 90);
+            "velocidad", velocidad(), 10, 90, e);
         velocidadControl("Camara rapida", "rapido", "lento",
-            "velocidad-rapida", velocidadRapida(), 110, 300);
+            "velocidad-rapida", velocidadRapida(), 110, 300, e);
     } else {
         casilla("Ver hitboxes", "hitbox");
         casilla("Sin particulas", "sin-particulas");
@@ -155,6 +189,7 @@ static void dibujarMenu() {
     ImGui::EndChild();
 
     ImGui::End();
+    dedoNuevo = false;
 }
 
 $on_mod(Loaded) {
@@ -352,35 +387,23 @@ class $modify(CCTouchDispatcher) {
     }
 
     void touches(CCSet* toques, CCEvent* evento, unsigned int tipo) {
-        static int dedoMenu = -1; // id del dedo que esta usando el menu
-        if (!abierto || !toques) {
-            dedoMenu = -1;
+        auto toque = toques ? static_cast<CCTouch*>(toques->anyObject()) : nullptr;
+        if (!abierto || !toque) {
             CCTouchDispatcher::touches(toques, evento, tipo);
             return;
         }
-        // Buscar el dedo del menu (anyObject podia devolver otro dedo en los movimientos)
-        CCTouch* toque = nullptr;
-        for (auto it = toques->begin(); it != toques->end(); ++it) {
-            auto t = static_cast<CCTouch*>(*it);
-            if (!t) continue;
-            if (tipo == 0) { toque = t; dedoMenu = t->getID(); break; }
-            if (t->getID() == dedoMenu) { toque = t; break; }
-        }
-        if (!toque) return; // otro dedo: ignorar mientras el menu esta abierto
-        if (tipo >= 2) dedoMenu = -1;
         auto& io = ImGui::GetIO();
         auto juego = CCDirector::get()->getWinSize();
         auto punto = toque->getLocation();
         io.AddMouseSourceEvent(ImGuiMouseSource_TouchScreen);
-        io.AddMousePosEvent(
+        dedo = ImVec2(
             punto.x / juego.width * io.DisplaySize.x,
             (1.f - punto.y / juego.height) * io.DisplaySize.y);
+        dedoAbajo = tipo < 2;
+        if (tipo == 0) dedoNuevo = true;
+        io.AddMousePosEvent(dedo.x, dedo.y);
         // 0 = empieza el toque, 1 = se mueve, 2 y 3 = termina
         if (tipo == 0) io.AddMouseButtonEvent(0, true);
-        else if (tipo >= 2) {
-            io.AddMouseButtonEvent(0, false);
-            // El dedo ya no esta: quita el hover para que no quede resaltado
-            io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
-        }
+        else if (tipo >= 2) io.AddMouseButtonEvent(0, false);
     }
 };
