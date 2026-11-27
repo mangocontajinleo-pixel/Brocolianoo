@@ -23,6 +23,11 @@ static float velocidadRapida() {
     return static_cast<float>(Mod::get()->getSavedValue<double>("velocidad-rapida", 1.5));
 }
 
+// Colores del menu (cambialos aqui)
+static ccColor3B const FONDO = {14, 14, 26};
+static ccColor3B const NEON = {0, 230, 255};
+static ccColor3B const APAGADO = {120, 120, 140};
+
 class ModMenu : public Popup {
 protected:
     Slider* m_sliderLento = nullptr;
@@ -30,12 +35,21 @@ protected:
     CCLabelBMFont* m_textoLento = nullptr;
     CCLabelBMFont* m_textoRapido = nullptr;
     std::vector<CCMenuItemToggler*> m_casillas;
+    std::vector<ButtonSprite*> m_pestanas;
     std::vector<CCNode*> m_pagina;    // lo que se ve en la categoria actual
     std::vector<char const*> m_claves; // opcion de cada casilla
 
     bool init() {
-        if (!Popup::init(280.f, 240.f)) return false;
-        this->setTitle("Mod Menu");
+        if (!Popup::init(280.f, 240.f, "square02b_001.png")) return false;
+        m_bgSprite->setColor(FONDO);
+        m_bgSprite->setOpacity(235);
+        this->setTitle("MOD MENU", "bigFont.fnt", 0.65f);
+        m_title->setColor(NEON);
+
+        // Linea neon bajo las categorias
+        auto linea = CCLayerColor::create({0, 230, 255, 170}, 240.f, 1.5f);
+        linea->setPosition(ccp(20.f, 171.f));
+        m_mainLayer->addChild(linea);
         pestana("Trucos", -92.f, 0);
         pestana("Velocidad", 0.f, 1);
         pestana("Visual", 92.f, 2);
@@ -44,12 +58,14 @@ protected:
     }
 
     void pestana(char const* texto, float x, int numero) {
-        auto sprite = ButtonSprite::create(texto);
-        sprite->setScale(0.6f);
+        auto sprite = ButtonSprite::create(texto, "bigFont.fnt", "GJ_button_05.png", 0.8f);
+        sprite->setCascadeColorEnabled(true);
+        sprite->setScale(0.65f);
+        m_pestanas.push_back(sprite);
         auto boton = CCMenuItemSpriteExtra::create(
             sprite, this, menu_selector(ModMenu::onPestana));
         boton->setTag(numero);
-        m_buttonMenu->addChildAtPosition(boton, Anchor::Center, ccp(x, 70.f));
+        m_buttonMenu->addChildAtPosition(boton, Anchor::Center, ccp(x, 74.f));
     }
 
     void onPestana(CCObject* sender) {
@@ -62,6 +78,11 @@ protected:
         m_pagina.clear();
         m_claves.clear();
         m_casillas.clear();
+
+        // Resalta la categoria abierta
+        for (int i = 0; i < static_cast<int>(m_pestanas.size()); i++) {
+            m_pestanas[i]->setColor(i == numero ? NEON : APAGADO);
+        }
 
         if (numero == 0) {
             agregar("Noclip", 20.f, "noclip");
@@ -78,6 +99,7 @@ protected:
             agregar("Ver hitboxes", 20.f, "hitbox");
             agregar("Sin particulas", -15.f, "sin-particulas");
             agregar("Ocultar intentos", -50.f, "ocultar-intentos");
+            agregar("Ocultar jugador", -85.f, "ocultar-jugador");
         }
     }
 
@@ -101,6 +123,7 @@ protected:
 
         auto label = CCLabelBMFont::create(texto, "bigFont.fnt");
         label->setScale(0.45f);
+        label->setColor({215, 245, 255});
         label->setAnchorPoint(ccp(0.f, 0.5f));
         m_mainLayer->addChildAtPosition(label, Anchor::Center, ccp(-65.f, y));
         m_pagina.push_back(label);
@@ -152,7 +175,9 @@ public:
 };
 
 static CCMenuItemSpriteExtra* crearBoton(CCObject* destino, SEL_MenuHandler accion) {
-    auto sprite = ButtonSprite::create("Mods");
+    auto sprite = ButtonSprite::create("Mods", "bigFont.fnt", "GJ_button_05.png", 0.8f);
+    sprite->setCascadeColorEnabled(true);
+    sprite->setColor(NEON);
     sprite->setScale(0.7f);
     auto boton = CCMenuItemSpriteExtra::create(sprite, destino, accion);
     boton->setID("mod-menu"_spr);
@@ -200,13 +225,31 @@ class $modify(MiPlayLayer, PlayLayer) {
         bool trampa = false; // se usaron trucos en este intento
         bool hitbox = false; // el mod esta dibujando hitboxes
         bool oculto = false; // el mod oculto el texto de intentos
+        bool ocultoP1 = false; // el mod oculto al jugador 1
+        bool ocultoP2 = false; // el mod oculto al jugador 2
     };
 
     void postUpdate(float dt) {
-        if (activo("noclip") || activo("lento") || activo("hitbox") || activo("congelar") || activo("rapido")) m_fields->trampa = true;
+        if (activo("noclip") || activo("lento") || activo("hitbox") || activo("congelar") || activo("rapido")
+            || activo("ocultar-jugador")) m_fields->trampa = true;
         PlayLayer::postUpdate(dt);
         dibujarHitboxes();
         ocultarIntentos();
+        ocultarJugador(m_player1, m_fields->ocultoP1);
+        ocultarJugador(m_player2, m_fields->ocultoP2);
+    }
+
+    void ocultarJugador(PlayerObject* jugador, bool& oculto) {
+        if (!jugador) return;
+        if (activo("ocultar-jugador")) {
+            if (jugador->isVisible()) {
+                jugador->setVisible(false);
+                oculto = true;
+            }
+        } else if (oculto) {
+            jugador->setVisible(true);
+            oculto = false;
+        }
     }
 
     // No cuenta como trampa
