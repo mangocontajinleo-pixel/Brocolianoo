@@ -10,6 +10,8 @@
 #include <imgui-cocos.hpp>
 #include <Geode/modify/CCTouchDispatcher.hpp>
 #include <cstdio>
+#include <cfloat>
+#include <algorithm>
 
 using namespace geode::prelude;
 
@@ -47,12 +49,29 @@ static void velocidadControl(char const* texto, char const* clave, char const* o
         if (valor) Mod::get()->setSavedValue<bool>(otra, false);
     }
     int porcentaje = static_cast<int>(actual * 100.f + 0.5f);
+    float e = ImGui::GetIO().DisplaySize.y / 330.f;
+    bool cambio = false;
+
     ImGui::PushID(clave);
-    ImGui::SetNextItemWidth(-1.f);
-    if (ImGui::SliderInt("##barra", &porcentaje, minimo, maximo, "%d%%")) {
+    // Slider y botones mas altos para el dedo
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.f * e, 12.f * e));
+    float lado = ImGui::GetFrameHeight();
+    float ancho = ImGui::GetContentRegionAvail().x;
+
+    if (ImGui::Button("-", ImVec2(lado, lado))) { porcentaje -= 5; cambio = true; }
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(ancho - lado * 2.f - ImGui::GetStyle().ItemSpacing.x * 2.f);
+    if (ImGui::SliderInt("##barra", &porcentaje, minimo, maximo, "%d%%")) cambio = true;
+    ImGui::SameLine();
+    if (ImGui::Button("+", ImVec2(lado, lado))) { porcentaje += 5; cambio = true; }
+
+    ImGui::PopStyleVar();
+    ImGui::PopID();
+
+    if (cambio) {
+        porcentaje = std::clamp(porcentaje, minimo, maximo);
         Mod::get()->setSavedValue<double>(guardado, porcentaje / 100.0);
     }
-    ImGui::PopID();
 }
 
 static void dibujarMenu() {
@@ -346,6 +365,10 @@ class $modify(CCTouchDispatcher) {
             (1.f - punto.y / juego.height) * io.DisplaySize.y);
         // 0 = empieza el toque, 1 = se mueve, 2 y 3 = termina
         if (tipo == 0) io.AddMouseButtonEvent(0, true);
-        else if (tipo >= 2) io.AddMouseButtonEvent(0, false);
+        else if (tipo >= 2) {
+            io.AddMouseButtonEvent(0, false);
+            // El dedo ya no esta: quita el hover para que no quede resaltado
+            io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+        }
     }
 };
