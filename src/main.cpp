@@ -45,11 +45,11 @@ protected:
 
     void pestana(char const* texto, float x, int numero) {
         auto sprite = ButtonSprite::create(texto);
-        sprite->setScale(0.55f);
+        sprite->setScale(0.6f);
         auto boton = CCMenuItemSpriteExtra::create(
             sprite, this, menu_selector(ModMenu::onPestana));
         boton->setTag(numero);
-        m_buttonMenu->addChildAtPosition(boton, Anchor::Center, ccp(x, 62.f));
+        m_buttonMenu->addChildAtPosition(boton, Anchor::Center, ccp(x, 70.f));
     }
 
     void onPestana(CCObject* sender) {
@@ -77,6 +77,7 @@ protected:
         } else {
             agregar("Ver hitboxes", 20.f, "hitbox");
             agregar("Sin particulas", -15.f, "sin-particulas");
+            agregar("Ocultar intentos", -50.f, "ocultar-intentos");
         }
     }
 
@@ -198,12 +199,26 @@ class $modify(MiPlayLayer, PlayLayer) {
     struct Fields {
         bool trampa = false; // se usaron trucos en este intento
         bool hitbox = false; // el mod esta dibujando hitboxes
+        bool oculto = false; // el mod oculto el texto de intentos
     };
 
     void postUpdate(float dt) {
         if (activo("noclip") || activo("lento") || activo("hitbox") || activo("congelar") || activo("rapido")) m_fields->trampa = true;
         PlayLayer::postUpdate(dt);
         dibujarHitboxes();
+        ocultarIntentos();
+    }
+
+    // No cuenta como trampa
+    void ocultarIntentos() {
+        if (!m_attemptLabel) return;
+        if (activo("ocultar-intentos")) {
+            m_attemptLabel->setVisible(false);
+            m_fields->oculto = true;
+        } else if (m_fields->oculto) {
+            m_attemptLabel->setVisible(true);
+            m_fields->oculto = false;
+        }
     }
 
     void dibujarHitboxes() {
