@@ -12,6 +12,7 @@
 #include <Geode/modify/GameManager.hpp>
 #include <Geode/modify/LevelInfoLayer.hpp>
 #include <Geode/ui/Notification.hpp>
+#include <Geode/modify/GJBaseGameLayer.hpp>
 #include <cstdio>
 
 using namespace geode::prelude;
@@ -71,6 +72,7 @@ static ImVec4 acento(float brillo = 1.f) {
 // ---------- Menu hecho con ImGui ----------
 static bool abierto = false; // si el menu debe estar abierto (objetivo de la animacion)
 static int seccion = 0;      // categoria abierta
+static int clics = 0;        // clics del intento actual
 
 // ---------- Animacion de abrir / cerrar ----------
 static float animacion = 0.f;                 // progreso lineal: 0 = cerrado, 1 = abierto
@@ -435,10 +437,15 @@ static void dibujarMenu() {
         casilla(tr("Sin particulas", "No particles"), "sin-particulas");
         casilla(tr("Ocultar intentos", "Hide attempts"), "ocultar-intentos");
         casilla(tr("Ocultar jugador", "Hide player"), "ocultar-jugador");
+        casilla(tr("Sin efecto de muerte", "No death effect"), "sin-muerte");
+        casilla(tr("Sin temblor", "No screen shake"), "sin-temblor");
+        casilla(tr("Espejo instantaneo", "Instant mirror"), "espejo");
+        casilla(tr("Ocultar progreso", "Hide progress"), "ocultar-progreso");
     } else if (seccion == 3) {
         casilla(tr("Desbloquear iconos", "Unlock icons"), "iconos");
         casilla(tr("Copiar niveles", "Copy levels"), "copiar");
         casilla(tr("Mostrar FPS", "Show FPS"), "mostrar-fps");
+        casilla(tr("Contador de clics", "Click counter"), "clics");
     } else {
         dibujarConfig(e);
     }
@@ -519,14 +526,20 @@ class $modify(MiPlayLayer, PlayLayer) {
         bool oculto = false; // el mod oculto el texto de intentos
         bool ocultoP1 = false; // el mod oculto al jugador 1
         bool ocultoP2 = false; // el mod oculto al jugador 2
+        bool ocultoBarra = false;      // el mod oculto la barra de progreso
+        bool ocultoPorcentaje = false; // el mod oculto el porcentaje
+        CCLabelBMFont* contador = nullptr; // texto de clics
     };
 
     void postUpdate(float dt) {
         if (activo("noclip") || activo("lento") || activo("hitbox") || activo("congelar") || activo("rapido")
-            || activo("ocultar-jugador") || activo("sin-pinchos")) m_fields->trampa = true;
+            || activo("ocultar-jugador") || activo("sin-pinchos") || activo("espejo")) m_fields->trampa = true;
         PlayLayer::postUpdate(dt);
         dibujarHitboxes();
         ocultarIntentos();
+        ocultarNodo(m_progressBar, m_fields->ocultoBarra);
+        ocultarNodo(m_percentageLabel, m_fields->ocultoPorcentaje);
+        mostrarClics();
         ocultarJugador(m_player1, m_fields->ocultoP1);
         ocultarJugador(m_player2, m_fields->ocultoP2);
     }
@@ -542,6 +555,42 @@ class $modify(MiPlayLayer, PlayLayer) {
             jugador->setVisible(true);
             oculto = false;
         }
+    }
+
+    // No cuenta como trampa. Solo restaura lo que el mod oculto
+    void ocultarNodo(CCNode* nodo, bool& oculto) {
+        if (!nodo) return;
+        if (activo("ocultar-progreso")) {
+            if (nodo->isVisible()) {
+                nodo->setVisible(false);
+                oculto = true;
+            }
+        } else if (oculto) {
+            nodo->setVisible(true);
+            oculto = false;
+        }
+    }
+
+    // No cuenta como trampa
+    void mostrarClics() {
+        if (!activo("clics")) {
+            if (m_fields->contador) m_fields->contador->setVisible(false);
+            return;
+        }
+        if (!m_fields->contador) {
+            auto tam = CCDirector::get()->getWinSize();
+            auto texto = CCLabelBMFont::create("", "bigFont.fnt");
+            texto->setAnchorPoint(ccp(0.f, 1.f));
+            texto->setScale(0.4f);
+            texto->setOpacity(210);
+            texto->setPosition(ccp(6.f, tam.height - 20.f)); // debajo de los FPS
+            this->addChild(texto, 1000);
+            m_fields->contador = texto;
+        }
+        char buffer[32];
+        std::snprintf(buffer, sizeof(buffer), "%s: %d", tr("Clics", "Clicks"), clics);
+        m_fields->contador->setString(buffer);
+        m_fields->contador->setVisible(true);
     }
 
     // No cuenta como trampa
@@ -594,6 +643,7 @@ class $modify(MiPlayLayer, PlayLayer) {
     void resetLevel() {
         // En practica se conserva la marca al volver a un checkpoint
         if (!m_isPracticeMode) m_fields->trampa = false;
+        clics = 0;
         PlayLayer::resetLevel();
     }
 
@@ -634,6 +684,25 @@ class $modify(CCParticleBatchNode) {
     }
 };
 
+// Camara y clics (solo el espejo instantaneo cuenta como trampa)
+class $modify(GJBaseGameLayer) {
+    void shakeCamera(float duracion, float fuerza, float intervalo) {
+        if (PlayLayer::get() && activo("sin-temblor")) return;
+        GJBaseGameLayer::shakeCamera(duracion, fuerza, intervalo);
+    }
+
+    void toggleFlipped(bool volteado, bool sinEfecto) {
+        if (PlayLayer::get() && activo("espejo")) sinEfecto = true;
+        GJBaseGameLayer::toggleFlipped(volteado, sinEfecto);
+    }
+
+    void handleButton(bool presionado, int boton, bool jugador1) {
+        // Boton 1 = salto
+        if (presionado && boton == 1 && PlayLayer::get()) clics++;
+        GJBaseGameLayer::handleButton(presionado, boton, jugador1);
+    }
+};
+
 // Congelar: el jugador deja de actualizarse dentro del nivel
 class $modify(PlayerObject) {
     void update(float dt) {
@@ -641,6 +710,12 @@ class $modify(PlayerObject) {
         if (capa && activo("congelar") &&
             (this == capa->m_player1 || this == capa->m_player2)) return;
         PlayerObject::update(dt);
+    }
+
+    // No cuenta como trampa
+    void playDeathEffect() {
+        if (PlayLayer::get() && activo("sin-muerte")) return;
+        PlayerObject::playDeathEffect();
     }
 };
 
