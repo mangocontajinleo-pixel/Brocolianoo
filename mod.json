@@ -1,14 +1,13 @@
 {
     "geode": "6.0.0",
-    "gd": {
-        "android": "2.2091"
-    },
-    "id": "yo.boton-menu",
-    "name": "Boton del Menu",
+    "gd": { "android": "2.2091" },
     "version": "v1.0.0",
-    "developer": "yo",
-    "description": "Agrega un boton al menu principal que muestra un mensaje.",
-    "dependencies": {
-        "geode.node-ids": ">=v1.24.0-beta.1"
+    "id": "brocolianoo.caos_random",
+    "name": "Caos Random",
+    "developer": "Brocolianoo",
+    "description": "Cosas random mientras juegas un nivel.",
+    "settings": {
+        "espera": { "type": "int", "name": "Segundos entre efectos", "default": 4, "min": 1, "max": 30 },
+        "duracion": { "type": "int", "name": "Duracion del efecto", "default": 4, "min": 1, "max": 15 }
     }
 }
