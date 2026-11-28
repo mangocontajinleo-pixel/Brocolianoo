@@ -102,6 +102,56 @@ static bool dedoAbajo = false;
 static bool dedoNuevo = false;
 static ImGuiID arrastrando = 0;
 
+// Desplazamiento propio (reemplaza la barra de ImGui)
+static float desplazamiento = 0.f;
+static float desplazamientoMaximo = 0.f;
+static bool arrastrandoScroll = false;
+static float agarre = 0.f; // distancia entre el dedo y el borde de la manija
+
+static void barraDesplazamiento(float ancho, float e) {
+    float alto = ImGui::GetContentRegionAvail().y;
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    ImGui::Dummy(ImVec2(ancho, alto));
+
+    // Si todo cabe en pantalla, no se dibuja
+    if (desplazamientoMaximo <= 0.f) {
+        desplazamiento = 0.f;
+        arrastrandoScroll = false;
+        return;
+    }
+
+    float manija = alto * alto / (alto + desplazamientoMaximo);
+    if (manija < 36.f * e) manija = 36.f * e;
+    if (manija > alto * 0.85f) manija = alto * 0.85f;
+    float recorrido = alto - manija;
+    float y = p.y + recorrido * desplazamiento / desplazamientoMaximo;
+
+    // El area tactil es un poco mas ancha que la barra
+    float extra = 6.f * e;
+    if (dedoNuevo && dedo.x >= p.x - extra && dedo.x <= p.x + ancho + extra &&
+        dedo.y >= p.y && dedo.y <= p.y + alto) {
+        arrastrandoScroll = true;
+        // En la manija: se agarra donde tocaste. Fuera: salta ahi
+        agarre = (dedo.y >= y && dedo.y <= y + manija) ? dedo.y - y : manija * 0.5f;
+    }
+    if (arrastrandoScroll) {
+        float t = (dedo.y - agarre - p.y) / recorrido;
+        t = t < 0.f ? 0.f : (t > 1.f ? 1.f : t);
+        desplazamiento = t * desplazamientoMaximo;
+        y = p.y + recorrido * t;
+        if (!dedoAbajo) arrastrandoScroll = false;
+    }
+
+    auto lienzo = ImGui::GetWindowDrawList();
+    float redondo = ancho * 0.5f;
+    ImVec4 c = acento(arrastrandoScroll ? 1.f : 0.8f);
+    lienzo->AddRectFilled(p, ImVec2(p.x + ancho, p.y + alto),
+        colorAnim(45, 45, 65, 255), redondo);
+    lienzo->AddRectFilled(ImVec2(p.x, y), ImVec2(p.x + ancho, y + manija),
+        colorAnim(static_cast<int>(c.x * 255), static_cast<int>(c.y * 255),
+            static_cast<int>(c.z * 255), 255), redondo);
+}
+
 // Barra propia: toca o desliza, y usa - / + para ajustar de 5 en 5
 static bool barraVelocidad(int& valor, int minimo, int maximo, float e) {
     int antes = valor;
@@ -118,7 +168,10 @@ static bool barraVelocidad(int& valor, int minimo, int maximo, float e) {
     float margen = 10.f * e;
     float largo = ancho - margen * 2.f;
 
-    if (dedoNuevo && dedo.x >= p.x && dedo.x <= p.x + ancho &&
+    float arriba = ImGui::GetWindowPos().y;
+    float abajo = arriba + ImGui::GetWindowSize().y;
+    if (dedoNuevo && dedo.y >= arriba && dedo.y <= abajo &&
+        dedo.x >= p.x && dedo.x <= p.x + ancho &&
         dedo.y >= p.y && dedo.y <= p.y + alto) {
         arrastrando = id;
     }
@@ -282,6 +335,7 @@ static void dibujarMenu() {
     // Totalmente cerrado: no dibujar nada
     if (!abierto && animacion <= 0.f) {
         arrastrando = 0;
+        arrastrandoScroll = false;
         dedoAbajo = false;
         return;
     }
@@ -302,7 +356,6 @@ static void dibujarMenu() {
     estilo.ItemSpacing = ImVec2(6.f * e, 7.f * e);
     estilo.ItemInnerSpacing = ImVec2(6.f * e, 4.f * e);
     estilo.GrabMinSize = 18.f * e;
-    estilo.ScrollbarSize = 14.f * e;
 
     // Colores oscuros con el acento elegido
     estilo.Colors[ImGuiCol_Text] = ImVec4(1.f, 1.f, 1.f, 1.f);
@@ -349,7 +402,11 @@ static void dibujarMenu() {
         bool elegida = seccion == i;
         if (elegida) ImGui::PushStyleColor(ImGuiCol_Button, acento(0.6f));
         ImGui::PushID(i); // el boton no cambia de identidad al cambiar idioma
-        if (ImGui::Button(nombres[i], ImVec2(-1.f, 31.f * e))) seccion = i;
+        if (ImGui::Button(nombres[i], ImVec2(-1.f, 31.f * e))) {
+            seccion = i;
+            desplazamiento = 0.f; // cada pestana empieza arriba
+            arrastrandoScroll = false;
+        }
         ImGui::PopID();
         if (elegida) ImGui::PopStyleColor();
     }
@@ -358,7 +415,12 @@ static void dibujarMenu() {
     ImGui::SameLine();
 
     // Contenido de la categoria
-    ImGui::BeginChild("contenido", ImVec2(0.f, 0.f), ImGuiChildFlags_AlwaysUseWindowPadding);
+    float anchoBarra = 14.f * e;
+    ImGui::BeginChild("contenido",
+        ImVec2(-(anchoBarra + estilo.ItemSpacing.x), 0.f),
+        ImGuiChildFlags_AlwaysUseWindowPadding,
+        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::SetScrollY(desplazamiento);
     if (seccion == 0) {
         casilla("Noclip", "noclip");
         casilla(tr("Congelar jugador", "Freeze player"), "congelar");
@@ -380,7 +442,12 @@ static void dibujarMenu() {
     } else {
         dibujarConfig(e);
     }
+    desplazamientoMaximo = ImGui::GetScrollMaxY();
+    if (desplazamiento > desplazamientoMaximo) desplazamiento = desplazamientoMaximo;
     ImGui::EndChild();
+
+    ImGui::SameLine();
+    barraDesplazamiento(anchoBarra, e);
 
     ImGui::End();
     ImGui::PopStyleVar();
